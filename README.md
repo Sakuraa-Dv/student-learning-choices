@@ -1,5 +1,7 @@
 # Student learning choices
 
+[![Survey replication](https://github.com/Sakuraa-Dv/student-learning-choices/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Sakuraa-Dv/student-learning-choices/actions/workflows/ci.yml)
+
 **University of Sydney · DATA2002 · 2026**  
 [R and Quarto report](report.qmd) · [Python replication](analysis.py) · [Data quality tests](test_analysis.py) · [Eason Wang](https://github.com/Sakuraa-Dv)
 
@@ -29,7 +31,7 @@ The multitasking question only required pathway and multitasking responses. Star
 
 ## Run a synthetic example
 
-The original coursework used R and Quarto. This portfolio adds an AI-assisted Python replication, three validation tests and a new aggregate chart. The demo generates 800 fictional records in memory. Its results will differ from the class findings.
+The original coursework used R and Quarto. This portfolio adds an AI-assisted Python replication, seven automated tests and a new aggregate chart. The demo generates 800 fictional records in memory. Its results will differ from the class findings.
 
 ```sh
 python3.12 -m venv .venv
@@ -39,7 +41,11 @@ python -m unittest -v
 python analysis.py
 ```
 
-The tests cover inclusive thresholds, unexpected categories and question-specific sample selection.
+### What the seven tests verify
+
+[Three cleaning tests](test_analysis.py) check inclusive cutoffs, category validation and sample selection. [Four regression tests](test_replication.py) check negative inputs, question-specific missing values, CSV column selection and statistical output. A missing work-hours response, for example, should not remove an otherwise valid answer from the multitasking analysis.
+
+[GitHub Actions](.github/workflows/ci.yml) runs these tests and the synthetic demo on Python 3.12 for pushes to main and pull requests. With the pinned dependencies, the fictional cohort produces **326, 676 and 674** observations for Q1, Q2 and Q3 respectively. The tests check the mean difference, confidence interval, chi-square statistics and effect size against this baseline. The workflow never needs the private survey.
 
 ## Authorised local analysis
 
