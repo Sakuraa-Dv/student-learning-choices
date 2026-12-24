@@ -1,0 +1,16 @@
+*.csv
+*.xlsx
+*.docx
+*.html
+*.zip
+*.pdf
+*.RData
+.Rhistory
+.Rproj.user/
+.quarto/
+private/
+*_files/
+__pycache__/
+.venv/
+.DS_Store
+.env

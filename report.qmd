@@ -1,0 +1,781 @@
+---
+title: "Learning Choices and Student Circumstances"
+subtitle: "Evidence from the DATA2X02 class survey"
+date: "2026-09-10"
+author: "DATA2002 project team · University of Sydney"
+format:
+  html:
+    theme: default
+    embed-resources: true
+    html-math-method: mathml
+    code-fold: true
+    code-tools: true
+    code-summary: "Show analysis code"
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    fig-cap-location: bottom
+    tbl-cap-location: top
+    include-in-header:
+      text: |
+        <style>
+        :root { --bs-body-font-size: 17px; }
+        body { line-height: 1.65; color: #28343e; }
+        #title-block-header { border-bottom: 2px solid #8ec5d5; padding-bottom: 1.2rem; margin-bottom: 2rem; }
+        #title-block-header .title { color: #263746; font-weight: 700; }
+        #title-block-header .subtitle { color: #60717c; }
+        h1, h2, h3 { color: #263746; }
+        h2 { margin-top: 2.4rem; padding-bottom: .45rem; border-bottom: 1px solid #dce5ea; }
+        figure { margin: 1.4rem 0 1.8rem; }
+        figcaption, .figure-caption { color: #536570; font-size: .9rem; line-height: 1.5; }
+        table { font-size: .92rem; }
+        thead { border-bottom: 2px solid #8ec5d5; }
+        details.code-fold { margin: .6rem 0; }
+        details.code-fold summary { color: #60717c; font-size: .82rem; }
+        </style>
+execute:
+  echo: true
+  message: false
+  warning: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+if (!requireNamespace("ggdist", quietly = TRUE)) {
+  stop("Install ggdist in the Console with install.packages('ggdist'), then render again.")
+}
+fmt <- function(x, digits = 2) formatC(x, format = "f", digits = digits)
+p_text <- function(p) if (p < 0.001) "< 0.001" else paste0("= ", fmt(p, 4))
+pct <- function(x) paste0(fmt(100 * x, 1), "%")
+```
+
+# Introduction
+
+Students' circumstances may be associated with the learning options they use. Using the DATA2X02 class survey, we examine three relationships: commute time with revision-lecture choice; lecture multitasking with learning pathway; and paid-employment hours with revision-lecture choice. These patterns may help the DATA2002 teaching team consider flexible learning provision. Participation was voluntary, so this is **not a random sample** and results should not be generalised beyond the surveyed cohort. Non-response bias may arise if non-respondents differ from respondents, while self-reported commute time, work hours and multitasking may be affected by recall or reporting bias.
+
+## Data preparation
+
+Two survey questions could be improved. The paid-employment item records weekly hours but cannot distinguish an unemployed student from an employed student reporting zero hours; employment status should be asked separately before usual weekly hours. The binary multitasking item also compresses frequency and intensity into yes/no; a frequency scale would provide more detail.
+
+Five long survey variable names were shortened for readability. Following the group’s shared cleaning rules, five responses with commute times above 300 minutes, nine responses selecting "Other" for learning pathway, and one response reporting more than 84 paid-employment hours per week were excluded. There were no missing values in these filtering variables when each rule was applied. The shared RQ1/RQ3 dataset therefore fell from 673 to 658 responses. RQ2 instead applies question-specific cleaning to lecture multitasking and learning pathway, excluding pathway "Other"; this retains 664 complete RQ2 responses without removing cases because of unrelated commute-time or employment-hour values.
+
+```{r}
+#| label: prepare-data
+#| output: false
+
+# Import the teacher-provided survey file using a project-relative path.
+csv_file <- Sys.getenv("SURVEY_CSV", unset = "")
+if (!file.exists(csv_file)) stop("Set SURVEY_CSV to the path of an authorised local survey file outside this repository.")
+
+data_file <- read.csv(csv_file, header = TRUE) |>
+  rename(
+    Commute_time = "On.average..how.long.does.it.take.you.to.get.to.campus...mins...1.direction.",
+    Chosen_lecture_type = "Which.delivery.of.the.Revision.Lecture.did.you.CHOOSE.this.week.",
+    lecture_multitasking = "Do.you.multi.task.in.lectures...ie.do.other.tasks.concurrently.",
+    Learn_pathway = "Which.learning.pathway.did.you.CHOOSE.this.week.",
+    paid_employment_hours = "On.average..how.many.hours.a.week.do.you.spend.in.paid.employment...hours."
+  )
+
+stopifnot(
+  nrow(data_file) == 673,
+  is.numeric(data_file$Commute_time),
+  is.numeric(data_file$paid_employment_hours)
+)
+
+# Reproduce the group's shared cleaning sequence used for RQ1 and RQ3.
+data_commute <- data_file |>
+  filter(Commute_time <= 300)
+
+data_pathway <- data_commute |>
+  filter(Learn_pathway != "Other")
+
+Data_clean <- data_pathway |>
+  filter(paid_employment_hours <= 84)
+
+# Verify the exclusions represented by the shared cleaning rules.
+stopifnot(
+  sum(is.na(data_file$Commute_time)) == 0,
+  sum(data_file$Commute_time > 300, na.rm = TRUE) == 5,
+  sum(is.na(data_commute$Learn_pathway)) == 0,
+  sum(data_commute$Learn_pathway == "Other", na.rm = TRUE) == 9,
+  sum(is.na(data_pathway$paid_employment_hours)) == 0,
+  sum(data_pathway$paid_employment_hours > 84, na.rm = TRUE) == 1
+)
+
+# Verified row counts: 673 -> 668 -> 659 -> 658.
+stopifnot(
+  nrow(data_commute) == 668,
+  nrow(data_pathway) == 659,
+  nrow(Data_clean) == 658
+)
+
+# Check rather than silently alter unexpected categories or negative values.
+delivery_levels <- c("Live on campus", "Live-stream", "Other", "Recording")
+stopifnot(
+  all(na.omit(Data_clean$Chosen_lecture_type) %in% delivery_levels),
+  all(Data_clean$Commute_time >= 0),
+  all(Data_clean$paid_employment_hours >= 0)
+)
+rq1_test <- Data_clean |>
+  filter(Chosen_lecture_type %in% c("Live on campus", "Recording")) |>
+  mutate(Chosen_lecture_type = factor(
+    Chosen_lecture_type,
+    levels = c("Live on campus", "Recording")
+  ))
+stopifnot(nrow(rq1_test) == 576)
+
+rq1_summary <- rq1_test |>
+  group_by(Chosen_lecture_type) |>
+  summarise(n = n(), Mean = mean(Commute_time), SD = sd(Commute_time),
+            Median = median(Commute_time), IQR = IQR(Commute_time), .groups = "drop")
+n_live <- rq1_summary$n[1]
+n_record <- rq1_summary$n[2]
+mean_live <- rq1_summary$Mean[1]
+mean_record <- rq1_summary$Mean[2]
+median_live <- rq1_summary$Median[1]
+median_record <- rq1_summary$Median[2]
+
+rq2_data <- data_file |>
+  filter(Learn_pathway != "Other") |>
+  drop_na(lecture_multitasking, Learn_pathway)
+
+stopifnot(
+  nrow(rq2_data) == 664,
+  all(rq2_data$lecture_multitasking %in% c("no", "yes")),
+  all(rq2_data$Learn_pathway %in% as.character(1:5))
+)
+rq2_data <- rq2_data |>
+  mutate(lecture_multitasking = factor(lecture_multitasking, levels = c("no", "yes")),
+         Learn_pathway = factor(Learn_pathway, levels = as.character(1:5)))
+rq2_table <- table(rq2_data$lecture_multitasking, rq2_data$Learn_pathway)
+stopifnot(all(rowSums(rq2_table) > 0), all(colSums(rq2_table) > 0))
+rq2_prop <- prop.table(rq2_table, 1)
+
+employment_levels <- c("0 hours", "1-9 hours", "10-19 hours", "20+ hours")
+part3_data <- Data_clean |>
+  transmute(
+    employment_level = factor(case_when(
+      paid_employment_hours == 0 ~ "0 hours",
+      paid_employment_hours > 0 & paid_employment_hours < 10 ~ "1-9 hours",
+      paid_employment_hours >= 10 & paid_employment_hours < 20 ~ "10-19 hours",
+      paid_employment_hours >= 20 ~ "20+ hours"
+    ), levels = employment_levels),
+    revision_delivery = factor(Chosen_lecture_type, levels = delivery_levels)
+  ) |>
+  drop_na(employment_level, revision_delivery)
+
+stopifnot(nrow(part3_data) == 658)
+
+part3_counts <- with(part3_data, table(employment_level, revision_delivery))
+stopifnot(all(rowSums(part3_counts) > 0), all(colSums(part3_counts) > 0))
+part3_percent <- 100 * prop.table(part3_counts, 1)
+expected_counts <- outer(rowSums(part3_counts), colSums(part3_counts)) / sum(part3_counts)
+stopifnot(all(expected_counts > 0))
+```
+
+The CSV contains **`r nrow(data_file)` responses**; the shared filters retain **`r nrow(Data_clean)`**. RQ1 uses **`r nrow(rq1_test)`**, RQ2 **`r nrow(rq2_data)`**, and RQ3 **`r nrow(part3_data)`** responses. Analyses were performed in R with tidyverse, ggplot2, ggdist and Quarto (R Core Team; Wickham et al., 2019; Kay, 2024). Figures and tables are generated from the same analysis objects used for inference.
+
+# Results
+
+## RQ1: Commute time and revision lecture choice {#sec-rq1}
+
+RQ1 asks whether mean commute time differs between students choosing **Live on campus** and **Recording**. @fig-rq1-overview provides context across all four delivery choices; the inferential comparison uses the two largest groups shown in @fig-rq1-commute.
+
+```{r}
+#| label: fig-rq1-overview
+#| fig-cap: "Commute-time distributions across all four revision lecture delivery choices. Boxes show medians and interquartile ranges; whiskers extend to observations within 1.5 interquartile ranges of the box. Dots represent individual students. Group labels show the number of students with recorded commute times."
+#| fig-width: 9
+#| fig-height: 5.5
+#| echo: false
+
+rq1_overview <- Data_clean |>
+  filter(
+    !is.na(Commute_time),
+    !is.na(Chosen_lecture_type)
+  ) |>
+  mutate(
+    Chosen_lecture_type = factor(
+      Chosen_lecture_type,
+      levels = c(
+        "Other",
+        "Recording",
+        "Live-stream",
+        "Live on campus"
+      )
+    )
+  )
+
+rq1_overview_counts <- table(rq1_overview$Chosen_lecture_type)
+
+rq1_overview_labels <- setNames(
+  paste0(
+    names(rq1_overview_counts),
+    "\n(n = ",
+    as.integer(rq1_overview_counts),
+    ")"
+  ),
+  names(rq1_overview_counts)
+)
+
+rq1_overview_fill <- c(
+  "Live on campus" = "#8EC5D5",
+  "Live-stream" = "#A8CEC0",
+  "Recording" = "#E9AD86",
+  "Other" = "#C6BED8"
+)
+
+rq1_overview_colour <- c(
+  "Live on campus" = "#397B91",
+  "Live-stream" = "#508A76",
+  "Recording" = "#B56F43",
+  "Other" = "#817398"
+)
+
+ggplot(
+  rq1_overview,
+  aes(
+    x = Commute_time,
+    y = Chosen_lecture_type
+  )
+) +
+  geom_point(
+    aes(colour = Chosen_lecture_type),
+    position = position_jitter(
+      width = 0,
+      height = 0.15,
+      seed = 2002
+    ),
+    size = 1.5,
+    alpha = 0.25
+  ) +
+  geom_boxplot(
+    aes(fill = Chosen_lecture_type),
+    orientation = "y",
+    width = 0.34,
+    outlier.shape = NA,
+    colour = "#39434D",
+    linewidth = 0.6,
+    alpha = 0.9
+  ) +
+  scale_fill_manual(values = rq1_overview_fill) +
+  scale_colour_manual(values = rq1_overview_colour) +
+  scale_y_discrete(
+    labels = rq1_overview_labels,
+    drop = FALSE,
+    expand = expansion(add = 0.55)
+  ) +
+  scale_x_continuous(
+    breaks = scales::breaks_pretty(n = 7),
+    expand = expansion(mult = c(0.02, 0.05))
+  ) +
+  labs(
+    title = "Commute time across revision lecture choices",
+    subtitle = "An overview of all four delivery groups",
+    x = "One-way commute time (minutes)",
+    y = NULL
+  ) +
+  guides(
+    fill = "none",
+    colour = "none"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      size = 16,
+      colour = "#222222",
+      margin = margin(b = 8)
+    ),
+    plot.subtitle = element_text(
+      colour = "#606970",
+      margin = margin(b = 16)
+    ),
+    axis.text.y = element_text(
+      face = "bold",
+      colour = "#39434D",
+      size = 11
+    ),
+    axis.text.x = element_text(
+      colour = "#606970"
+    ),
+    axis.title.x = element_text(
+      margin = margin(t = 10)
+    ),
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_line(
+      colour = "#E8EBEE",
+      linewidth = 0.4
+    ),
+    plot.margin = margin(15, 20, 10, 10)
+  ) +
+  theme(
+    text = element_text(family = "sans"),
+    plot.title = element_text(size = 16, face = "bold", colour = "#263746", margin = margin(t = 6, b = 8)),
+    plot.subtitle = element_text(size = 11, colour = "#606970", margin = margin(b = 14)),
+    axis.text = element_text(size = 10, colour = "#39434D"),
+    axis.title = element_text(size = 11),
+    legend.text = element_text(size = 10),
+    legend.title = element_text(size = 11),
+    plot.margin = margin(22, 16, 16, 12)
+  )
+```
+
+@tbl-rq1-summary summarises the two comparison groups and @fig-rq1-commute shows their distributions and individual observations.
+
+```{r}
+#| label: tbl-rq1-summary
+#| tbl-cap: "Commute-time summaries for the two RQ1 comparison groups. All time measures are in minutes."
+knitr::kable(rq1_summary, digits = 2,
+             col.names = c("Revision choice", "n", "Mean", "SD", "Median", "IQR"))
+```
+
+```{r}
+#| label: fig-rq1-commute
+#| fig-cap: "Commute times for students choosing live on-campus or recorded revision lectures. Shaded shapes show the distributions; boxes show medians and interquartile ranges; dots represent individual students."
+#| fig-width: 9
+#| fig-height: 5.5
+#| echo: false
+
+rq1_plot_data <- rq1_test |>
+  mutate(
+    Chosen_lecture_type = factor(
+      Chosen_lecture_type,
+      levels = c("Recording", "Live on campus")
+    )
+  )
+
+rq1_counts <- table(rq1_plot_data$Chosen_lecture_type)
+
+rq1_labels <- setNames(
+  paste0(names(rq1_counts), "\n(n = ", as.integer(rq1_counts), ")"),
+  names(rq1_counts)
+)
+
+ggplot(
+  rq1_plot_data,
+  aes(
+    x = Commute_time,
+    y = Chosen_lecture_type,
+    fill = Chosen_lecture_type
+  )
+) +
+  ggdist::stat_halfeye(
+    adjust = 0.7,
+    scale = 0.45,
+    justification = -0.25,
+    .width = 0,
+    point_colour = NA,
+    slab_alpha = 0.65,
+    slab_colour = NA
+  ) +
+  geom_boxplot(
+    width = 0.12,
+    outlier.shape = NA,
+    alpha = 0.85,
+    colour = "#39434D",
+    linewidth = 0.5
+  ) +
+    geom_point(
+    aes(
+      y = as.numeric(Chosen_lecture_type) - 0.18,
+      colour = Chosen_lecture_type
+    ),
+    position = position_jitter(
+      width = 0,
+      height = 0.05,
+      seed = 2002
+    ),
+    shape = 16,
+    size = 1.4,
+    alpha = 0.22
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Live on campus" = "#8EC5D5",
+      "Recording" = "#E9AD86"
+    )
+  ) +
+  scale_colour_manual(
+    values = c(
+      "Live on campus" = "#397B91",
+      "Recording" = "#B56F43"
+    )
+  ) +
+  scale_y_discrete(
+    labels = rq1_labels,
+    expand = expansion(add = c(0.35, 0.8))
+  ) +
+  scale_x_continuous(
+    breaks = scales::breaks_pretty(n = 7),
+    expand = expansion(mult = c(0.02, 0.05))
+  ) +
+  labs(
+    title = "Commute time by revision lecture choice",
+    subtitle = "Distribution and individual responses for the two comparison groups",
+    x = "One-way commute time (minutes)",
+    y = NULL
+  ) +
+  guides(fill = "none", colour = "none") +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      size = 16,
+      margin = margin(b = 8)
+    ),
+    plot.subtitle = element_text(
+      colour = "#606970",
+      margin = margin(b = 16)
+    ),
+    axis.text.y = element_text(
+      face = "bold",
+      colour = "#39434D"
+    ),
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    plot.margin = margin(15, 20, 10, 10)
+  ) +
+  theme(
+    text = element_text(family = "sans"),
+    plot.title = element_text(size = 16, face = "bold", colour = "#263746", margin = margin(t = 6, b = 8)),
+    plot.subtitle = element_text(size = 11, colour = "#606970", margin = margin(b = 14)),
+    axis.text = element_text(size = 10, colour = "#39434D"),
+    axis.title = element_text(size = 11),
+    legend.text = element_text(size = 10),
+    legend.title = element_text(size = 11),
+    plot.margin = margin(22, 16, 16, 12)
+  )
+```
+
+Students choosing Recording have a median commute of **`r fmt(median_record, 0)` minutes** versus **`r fmt(median_live, 0)` minutes** for Live on campus; both distributions are right-skewed.
+
+**H.** $H_0: \mu_L=\mu_R$; $H_1: \mu_L\ne\mu_R$, where $\mu_L$ and $\mu_R$ are population mean commute times for Live on campus and Recording.
+
+**A.** Responses from different students are treated as independent. Large group sizes ($n_L=`r n_live`$, $n_R=`r n_record`$) support inference for the mean despite skewness. Welch's test does not assume equal population variances; extreme observations and voluntary-sample bias remain limitations.
+
+```{r}
+#| label: rq1-test
+#| output: false
+rq1_welch <- t.test(Commute_time ~ Chosen_lecture_type, data = rq1_test)
+```
+
+**T.** The observed Welch statistic is $t=`r fmt(unname(rq1_welch$statistic), 4)`$ with **`r fmt(unname(rq1_welch$parameter))` df**.
+
+**P.** **p `r p_text(rq1_welch$p.value)`**. Live on campus minus Recording is **`r fmt(mean_live - mean_record)` minutes** (95% CI **[`r fmt(rq1_welch$conf.int[1])`, `r fmt(rq1_welch$conf.int[2])`]**).
+
+**C.** At $\alpha=0.05$, we `r if (rq1_welch$p.value < 0.05) "reject" else "do not reject"` $H_0$: recorded-revision students have the longer observed mean commute. This is association, not causation; the test compares only two delivery groups and applies to the retained voluntary sample.
+
+## RQ2: Lecture multitasking and learning pathway {#sec-rq2}
+
+RQ2 asks whether learning-pathway distributions differ by reported lecture multitasking. It uses **`r nrow(rq2_data)` complete responses**, excluding pathway "Other"; pathway codes 1–5 are categorical, not ordered outcomes. @tbl-rq2-counts gives counts and @fig-rq2 compares within-group percentages.
+
+```{r}
+#| label: tbl-rq2-counts
+#| tbl-cap: "Learning-pathway counts by reported lecture multitasking."
+rq2_display <- as.data.frame.matrix(rq2_table)
+names(rq2_display) <- paste("Pathway", names(rq2_display))
+rq2_display <- cbind(Multitasking = c("No", "Yes"), rq2_display,
+                     Total = as.integer(rowSums(rq2_table)))
+knitr::kable(rq2_display, row.names = FALSE)
+```
+
+```{r}
+#| label: fig-rq2
+#| fig-cap: "Learning-pathway distribution by reported lecture multitasking. Percentages sum to 100% within each multitasking group."
+#| fig-width: 9
+#| fig-height: 5.5
+
+# Prepare plotting data
+rq2_plot <- rq2_data |>
+  count(lecture_multitasking, Learn_pathway) |>
+  group_by(lecture_multitasking) |>
+  mutate(
+    prop = n / sum(n),
+    label = scales::percent(prop, accuracy = 0.1)
+  ) |>
+  ungroup() |>
+  mutate(
+    lecture_multitasking = factor(
+      lecture_multitasking,
+      levels = c("no", "yes"),
+      labels = c(
+        paste0("No multitasking\n(n = ", sum(rq2_data$lecture_multitasking == "no"), ")"),
+        paste0("Multitasking\n(n = ", sum(rq2_data$lecture_multitasking == "yes"), ")")
+      )
+    ),
+    Learn_pathway = factor(
+      Learn_pathway,
+      levels = c("1", "2", "3", "4", "5")
+    )
+  )
+
+ggplot(
+  rq2_plot,
+  aes(
+    x = lecture_multitasking,
+    y = prop,
+    fill = Learn_pathway
+  )
+) +
+  geom_col(
+    width = 0.62,
+    colour = "white",
+    linewidth = 1
+  ) +
+  geom_text(
+    aes(label = label),
+    position = position_stack(vjust = 0.5),
+    colour = "#333333",
+    fontface = "bold",
+    size = 4
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(),
+    breaks = seq(0, 1, 0.25),
+    expand = c(0, 0)
+  ) +
+  scale_fill_manual(
+    values = c(
+      "1" = "#A8D8EA",
+      "2" = "#AAE3E2",
+      "3" = "#FFD3B6",
+      "4" = "#FFAAA5",
+      "5" = "#D5AAFF"
+    ),
+    labels = c(
+      "Pathway 1",
+      "Pathway 2",
+      "Pathway 3",
+      "Pathway 4",
+      "Pathway 5"
+    )
+  ) +
+  labs(
+    title = "Learning pathway choices by lecture multitasking",
+    subtitle = "Learning-pathway proportions within each multitasking group",
+    x = NULL,
+    y = "Percentage of students",
+    fill = "Learning pathway"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      size = 17,
+      colour = "#222222",
+      margin = margin(b = 5)
+    ),
+    plot.subtitle = element_text(
+      size = 11,
+      colour = "#666666",
+      margin = margin(b = 16)
+    ),
+    axis.text.x = element_text(
+      face = "bold",
+      size = 10.5,
+      colour = "#333333",
+      margin = margin(t = 8)
+    ),
+    axis.text.y = element_text(
+      colour = "#666666",
+      size = 10
+    ),
+    axis.title.y = element_text(
+      face = "bold",
+      colour = "#333333",
+      margin = margin(r = 10)
+    ),
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.y = element_line(
+      colour = "#EEEEEE",
+      linewidth = 0.5
+    ),
+    legend.position = "right",
+    legend.title = element_text(
+      face = "bold",
+      size = 11
+    ),
+    legend.text = element_text(
+      size = 10
+    ),
+    plot.margin = margin(15, 20, 10, 15)
+  ) +
+  theme(
+    text = element_text(family = "sans"),
+    plot.title = element_text(size = 16, face = "bold", colour = "#263746", margin = margin(t = 6, b = 8)),
+    plot.subtitle = element_text(size = 11, colour = "#606970", margin = margin(b = 14)),
+    axis.text = element_text(size = 10, colour = "#39434D"),
+    axis.title = element_text(size = 11),
+    legend.text = element_text(size = 10),
+    legend.title = element_text(size = 11),
+    plot.margin = margin(22, 16, 16, 12)
+  )
+```
+
+Pathways 3–5 account for **`r pct(sum(rq2_prop["no", c("3", "4", "5")]))`** of non-multitaskers and **`r pct(sum(rq2_prop["yes", c("3", "4", "5")]))`** of multitaskers.
+
+**H.** $H_0$: learning pathway and reported multitasking are independent; $H_1$: they are associated.
+
+```{r}
+#| label: rq2-test
+#| output: false
+rq2_chisq <- chisq.test(rq2_table)
+```
+
+**A.** Both variables are categorical and each student contributes to one cell; responses are treated as independent. The smallest expected count is **`r fmt(min(rq2_chisq$expected))`**; `r if (all(rq2_chisq$expected > 5)) "all expected counts exceed 5, supporting the chi-square approximation" else "some expected counts are at most 5, so the approximation requires caution"`.
+
+**T.** Pearson's observed statistic is $\chi^2=`r fmt(unname(rq2_chisq$statistic))`$ with **`r unname(rq2_chisq$parameter)` df**.
+
+**P.** **p `r p_text(rq2_chisq$p.value)`**.
+
+**C.** At $\alpha=0.05$, we `r if (rq2_chisq$p.value < 0.05) "reject" else "do not reject"` independence. Pathways 3–5 are relatively more represented among reported multitaskers, but the observational, self-reported survey cannot establish direction or causation and may not generalise beyond respondents.
+
+## RQ3: Paid employment and revision lecture choice {#sec-rq3}
+
+RQ3 asks whether revision-lecture choice differs across paid-employment categories, using **`r nrow(part3_data)` responses**. Hours are grouped as 0, 1–9, 10–19 and 20+ per week. Because group sizes differ, @tbl-rq3-percent and @fig-part3-choice use within-group percentages. Zero hours does not necessarily mean unemployed.
+
+```{r}
+#| label: tbl-rq3-percent
+#| tbl-cap: "Revision delivery percentages within each paid-employment group; n is the group size."
+display_table <- data.frame(
+  `Employment group` = rownames(part3_counts),
+  n = as.integer(rowSums(part3_counts)),
+  as.data.frame.matrix(part3_percent),
+  check.names = FALSE
+)
+knitr::kable(display_table, digits = 1, row.names = FALSE)
+```
+
+```{r}
+#| label: fig-part3-choice
+#| fig-cap: "Revision-lecture choice within each paid-employment group. Percentages sum to 100% within each group."
+#| fig-width: 9
+#| fig-height: 5.5
+
+plot_data <- as.data.frame(part3_counts) |>
+  group_by(employment_level) |>
+  mutate(proportion = Freq / sum(Freq)) |>
+  ungroup() |>
+  mutate(
+    revision_delivery = factor(
+      revision_delivery,
+      levels = c("Recording", "Live on campus", "Live-stream", "Other")
+    )
+  )
+
+ggplot(
+  plot_data,
+  aes(x = employment_level, y = proportion, fill = revision_delivery)
+) +
+  geom_col(position = position_stack(reverse = TRUE), colour = "white") +
+  geom_text(
+    aes(label = if_else(
+      revision_delivery == "Recording",
+      scales::percent(proportion, accuracy = 0.1),
+      ""
+    )),
+    position = position_stack(vjust = 0.5, reverse = TRUE),
+    colour = "#39434D",
+    fontface = "bold"
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Recording" = "#E9AD86",
+      "Live on campus" = "#8EC5D5",
+      "Live-stream" = "#A8CEC0",
+      "Other" = "#C6BED8"
+    ),
+    name = "Revision delivery"
+  ) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    title = "Revision choices across work commitments",
+    subtitle = "Delivery proportions within each employment group",
+    x = "Weekly paid-employment category",
+    y = "Percentage within employment group"
+  ) +
+  theme_minimal() +
+  theme(
+    panel.grid.major.x = element_blank(),
+    legend.position = "top"
+  ) +
+  theme(
+    text = element_text(family = "sans"),
+    plot.title = element_text(size = 16, face = "bold", colour = "#263746", margin = margin(t = 6, b = 8)),
+    plot.subtitle = element_text(size = 11, colour = "#606970", margin = margin(b = 14)),
+    axis.text = element_text(size = 10, colour = "#39434D"),
+    axis.title = element_text(size = 11),
+    legend.text = element_text(size = 10),
+    legend.title = element_text(size = 11),
+    plot.margin = margin(22, 16, 16, 12)
+  )
+```
+
+Recording remains the most common choice in every employment group, but its percentages (**`r paste0(fmt(part3_percent[, "Recording"], 1), "%", collapse = ", ")`**) do not increase consistently with work hours.
+
+**H.** $H_0$: paid-employment category and revision-lecture choice are independent; $H_1$: they are associated.
+
+**A.** Student responses are treated as independent and, under $H_0$, revision-choice labels are exchangeable across fixed employment groups. **`r sum(expected_counts < 5)` of `r length(expected_counts)`** expected counts are below 5 (minimum **`r fmt(min(expected_counts))`**), motivating a permutation reference distribution rather than the large-sample approximation.
+
+```{r}
+#| label: rq3-permutation
+#| output: false
+calculate_chi_sq <- function(employment, delivery) {
+  counts <- table(factor(employment, levels = employment_levels),
+                  factor(delivery, levels = delivery_levels))
+  expected <- outer(rowSums(counts), colSums(counts)) / sum(counts)
+  sum((counts - expected)^2 / expected)
+}
+observed_chi_sq <- calculate_chi_sq(part3_data$employment_level,
+                                   part3_data$revision_delivery)
+set.seed(2002)
+B <- 10000L
+simulated_chi_sq <- replicate(B, calculate_chi_sq(
+  part3_data$employment_level, sample(part3_data$revision_delivery)
+))
+exceedances <- sum(simulated_chi_sq >= observed_chi_sq)
+permutation_p <- (exceedances + 1) / (B + 1)
+cramers_v <- sqrt(observed_chi_sq /
+  (sum(part3_counts) * min(nrow(part3_counts) - 1, ncol(part3_counts) - 1)))
+```
+
+**T.** The observed Pearson statistic is $\chi^2=`r fmt(observed_chi_sq)`$.
+
+**P.** In **`r format(B, big.mark = ",", scientific = FALSE)` permutations**, **`r exceedances`** were at least this large, giving the plus-one estimate **p = `r fmt(permutation_p, 4)`**. **Cramér's V = `r fmt(cramers_v, 3)`**, indicating limited association strength.
+
+**C.** At $\alpha=0.05$, we `r if (permutation_p < 0.05) "reject" else "do not reject"` independence. Statistical significance does not imply a strong practical relationship or causation. Categorising work hours loses detail, chosen cut-points may affect the pattern, and the result is conditional on the filtered voluntary sample.
+
+# Conclusion
+
+Across the three questions, learning choices were associated with reported circumstances or behaviours. Recorded-revision students had a mean commute **`r fmt(mean_record - mean_live)` minutes longer** than live on-campus students; learning-pathway distributions differed by multitasking; and paid-employment category was associated with revision choice, although **Cramér's V = `r fmt(cramers_v, 3)`** indicated a small effect. These observational, self-reported results can inform the teaching team's consideration of flexible options, but they do not show causation or which option improves learning.
+
+# AI Usage Statement
+
+**Tools and publisher:** ChatGPT (GPT-5.6 Sol, as recorded in the group's original statement) and OpenAI Codex; OpenAI.
+
+**Usage:** AI assisted with wording and grammar, review and restructuring of the data-cleaning code, development of the RQ1 visualisations, Quarto syntax repairs, cross-references, rubric-aligned editing, and condensing the report to meet the word limit. Existing group analyses and statistical results were retained. The group is responsible for checking the methods, interpretations, references and final submission.
+
+Private conversation links have been omitted from this edition.
+
+# ISI Professional Ethics Statement
+
+We applied the professional values of respect and pursuing objectivity. We respected participants' confidentiality by reporting aggregate summaries without attempting to identify individuals. We considered both statistical significance and effect size, stated the sample restrictions, and distinguished association from causation. We acknowledged uncertainty and avoided extending the findings beyond what this voluntary class survey can support.
+
+# References {.unnumbered}
+
+R Core Team. *R: A Language and Environment for Statistical Computing*. R Foundation for Statistical Computing, Vienna, Austria. [R Project](https://www.r-project.org/).
+
+Wickham, H., Averick, M., Bryan, J., et al. (2019). Welcome to the tidyverse. *Journal of Open Source Software*, 4(43), 1686. [doi:10.21105/joss.01686](https://doi.org/10.21105/joss.01686).
+
+Wickham, H. (2016). *ggplot2: Elegant Graphics for Data Analysis*. Springer. [ggplot2](https://ggplot2.tidyverse.org/).
+
+Kay, M. (2024). ggdist: Visualizations of distributions and uncertainty in the grammar of graphics. *IEEE Transactions on Visualization and Computer Graphics*, 30(1), 414–424. [doi:10.1109/TVCG.2023.3327195](https://doi.org/10.1109/TVCG.2023.3327195).
+
+Xie, Y. *knitr: A General-Purpose Package for Dynamic Report Generation in R*. [knitr documentation](https://yihui.org/knitr/).
+
+Quarto. *Quarto documentation*. [Quarto](https://quarto.org/).
+
